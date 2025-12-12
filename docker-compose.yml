@@ -1,0 +1,130 @@
+version: "3.9"
+
+services:
+  # ===================================================================
+  # 🐘 POSTGRES
+  # ===================================================================
+  postgres:
+    image: postgres:15
+    container_name: postgres-lotes
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: lotes
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ===================================================================
+  # 🦓 ZOOKEEPER
+  # ===================================================================
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: zookeeper-lotes
+    restart: unless-stopped
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "2181:2181"
+    healthcheck:
+      test: ["CMD", "echo", "ruok"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ===================================================================
+  # 🦁 KAFKA
+  # ===================================================================
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: kafka-lotes
+    depends_on:
+      - zookeeper
+    restart: unless-stopped
+    ports:
+      - "9092:9092"
+      - "9093:9093"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+
+      # LISTENERS - Suporta conexões internas (Docker) e externas (localhost)
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:9093
+
+      # Containers Docker usam kafka:9092, aplicação local usa localhost:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:9093
+
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+
+      # Configs padrão
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-topics --bootstrap-server kafka:9092 --list > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  # ===================================================================
+  # 📊 KAFKA UI
+  # ===================================================================
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: kafka-ui-lotes
+    restart: unless-stopped
+    depends_on:
+      - kafka
+    ports:
+      - "8081:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092  # 👈 Correto
+
+  # ===================================================================
+  # 📨 WIREMOCK (Notificação Mock)
+  # ===================================================================
+  notificacao-mock:
+    image: wiremock/wiremock:3.4.2
+    container_name: notificacao-mock
+    restart: unless-stopped
+    ports:
+      - "9999:8080"
+    command: >
+      --verbose
+      --local-response-templating
+    volumes:
+      - ./wiremock:/home/wiremock
+
+  # ===================================================================
+  # 🔧 BACKEND (opcional)
+  # ===================================================================
+  # backend:
+  #   container_name: lotes-backend
+  #   build:
+  #     context: .
+  #     dockerfile: Dockerfile
+  #   depends_on:
+  #     - postgres
+  #     - kafka
+  #     - notificacao-mock
+  #   ports:
+  #     - "8080:8080"
+  #   environment:
+  #     SPRING_PROFILES_ACTIVE: docker
+  #     SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/lotes
+  #     SPRING_DATASOURCE_USERNAME: postgres
+  #     SPRING_DATASOURCE_PASSWORD: postgres
+  #     SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  #     FEIGN_CLIENTS_NOTIFICACAO_URL: http://notificacao-mock:8080
+
+volumes:
+  postgres_data:
